@@ -53,6 +53,16 @@ export function createLocalAdapter() {
       .filter((p) => wheres.every((w) => match(docs[p], w)))
       .map(getObj)
   }
+  // increment / arrayUnion 흉내
+  const applyOps = (prev = {}, data) => {
+    const out = { ...prev }
+    for (const [k, v] of Object.entries(data)) {
+      if (v && v.__op === 'inc') out[k] = (prev[k] || 0) + v.n
+      else if (v && v.__op === 'union') out[k] = [...new Set([...(prev[k] || []), ...v.items])]
+      else out[k] = clone(v)
+    }
+    return out
+  }
   const genId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
   const delay = (v) => new Promise((r) => setTimeout(() => r(v), 30))
 
@@ -115,12 +125,23 @@ export function createLocalAdapter() {
     set: async (path, data) => { docs[path] = clone(data); persist() },
     update: async (path, data) => {
       if (!docs[path]) throw new Error('문서를 찾을 수 없어요: ' + path)
-      docs[path] = { ...docs[path], ...clone(data) }; persist()
+      docs[path] = applyOps(docs[path], data); persist()
     },
+    merge: async (path, data) => { docs[path] = applyOps(docs[path] || {}, data); persist() },
+    inc: (n) => ({ __op: 'inc', n }),
+    union: (...items) => ({ __op: 'union', items }),
     remove: async (path) => { delete docs[path]; persist() },
     add: async (path, data) => { const id = genId(); docs[`${path}/${id}`] = clone(data); persist(); return id },
     batchSet: async (items) => {
       items.forEach(({ path, data, del }) => (del ? delete docs[path] : (docs[path] = clone(data))))
+      persist()
+    },
+    batch: async (ops) => {
+      docs = load()
+      for (const { type, path, data } of ops) {
+        if (type === 'update' && !docs[path]) throw new Error('문서를 찾을 수 없어요: ' + path)
+        docs[path] = type === 'set' ? clone(data) : applyOps(docs[path] || {}, data)
+      }
       persist()
     },
     newId: () => genId(),
@@ -130,7 +151,7 @@ export function createLocalAdapter() {
       const result = await fn({
         get: async (path) => getObj(path),
         set: (path, data) => writes.push(() => (docs[path] = clone(data))),
-        update: (path, data) => writes.push(() => (docs[path] = { ...docs[path], ...clone(data) })),
+        update: (path, data) => writes.push(() => (docs[path] = applyOps(docs[path], data))),
       })
       writes.forEach((w) => w())
       persist()

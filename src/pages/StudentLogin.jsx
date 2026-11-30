@@ -92,6 +92,8 @@ function CodeStep({ onDone }) {
 
 function PickStep({ cls, classCode, onPick, onChangeCode }) {
   const [students] = useSub((cb, err) => subStudents(classCode, cb, err), [classCode])
+  const [q, setQ] = useState('')
+  const shown = (students || []).filter((s) => !q.trim() || s.name.includes(q.trim()) || String(s.number) === q.trim())
   return (
     <div>
       <div className="flex items-center justify-between gap-3">
@@ -101,12 +103,21 @@ function PickStep({ cls, classCode, onPick, onChangeCode }) {
         </div>
         <Button variant="secondary" size="sm" onClick={onChangeCode}>학급 코드 바꾸기</Button>
       </div>
-      <p className="mt-4 mb-4 font-display text-xl text-slate-600">👇 내 번호와 이름을 눌러 주세요</p>
+      <p className="mt-4 mb-3 font-display text-xl text-slate-600">👇 내 번호와 이름을 눌러 주세요</p>
+      {students?.length > 20 && (
+        <input
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder="🔍 이름이나 번호로 찾기"
+          className="mb-4 w-full h-14 rounded-2xl border-2 border-emerald-200 bg-white px-4 text-lg outline-none focus:border-emerald-400"
+        />
+      )}
       {!students ? <Spinner /> : students.length === 0 ? (
         <Empty emoji="📝" title="아직 학생 명단이 없어요" desc="선생님이 명단을 등록하면 여기에 나타나요" />
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-          {students.map((s) => {
+          {shown.length === 0 && <p className="col-span-full py-6 text-center text-slate-400">'{q}'(을)를 찾을 수 없어요</p>}
+          {shown.map((s) => {
             const t = THEMES[s.currentTheme]
             return (
               <button

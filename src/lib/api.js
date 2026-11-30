@@ -22,6 +22,8 @@ const C = (classId) => `classes/${classId}`
 const S = (classId, sid) => `classes/${classId}/students${sid ? '/' + sid : ''}`
 const M = (classId, mid) => `classes/${classId}/missions${mid ? '/' + mid : ''}`
 const L = (classId, lid) => `classes/${classId}/logs${lid ? '/' + lid : ''}`
+// 날짜별 참여 기록 — 학급 문서 하나에 쓰기가 몰리지 않도록 분리
+const D = (classId, date) => `classes/${classId}/days/${date}`
 
 // ── 학급 코드
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789' // 헷갈리는 0/O, 1/I 제외
@@ -49,10 +51,6 @@ export async function createClass(ownerUid, { name, code, theme = 'tree' }) {
     ownerUid,
     theme,
     totalExp: 0,
-    dailyRate: 0,
-    comboTriggered: false,
-    comboDate: '',
-    today: { date: ymd(), participants: [] },
     studentCount: 0,
     departments: DEFAULT_DEPARTMENTS,
     createdAt: Date.now(),
@@ -68,15 +66,32 @@ export const listMyClasses = (uid) => db.list('classes', [['ownerUid', '==', uid
 export const updateClass = (classId, data) => db.update(C(classId), data)
 
 export async function resetClassProgress(classId) {
-  await db.update(C(classId), {
-    totalExp: 0, dailyRate: 0, comboTriggered: false, comboDate: '', today: { date: ymd(), participants: [] },
-  })
+  await db.update(C(classId), { totalExp: 0 })
+  await db.set(D(classId, ymd()), { date: ymd(), participants: [], comboTriggered: false })
 }
 
 // ─────────────── 구독 (onSnapshot) ───────────────
 export const subClass = (classId, cb, err) => db.onDoc(C(classId), cb, err)
 export const subStudents = (classId, cb, err) =>
   db.onQuery(S(classId), [], (rows) => cb(rows.sort((a, b) => a.number - b.number)), err)
+export const subDay = (classId, date, cb, err) =>
+  db.onDoc(D(classId, date), (d) => cb(d || { date, participants: [], comboTriggered: false }), err)
+export const subMyLogs = (classId, sid, cb, err) =>
+  db.onQuery(L(classId), [['studentId', '==', sid]], (rows) => cb(rows.sort((a, b) => b.timestamp - a.timestamp)), err)
+/** 학생 기기용: 실시간 구독 대신 주기적으로 읽어 읽기 횟수를 크게 줄임 (80명 동시 접속 대비) */
+export function pollClassStatus(classId, cb, err, ms = 60000) {
+  let alive = true
+  const run = async () => {
+    try {
+      const date = ymd()
+      const [cls, day] = await Promise.all([db.get(C(classId)), db.get(D(classId, date))])
+      if (alive) cb({ cls, day: day || { date, participants: [], comboTriggered: false } })
+    } catch (e) { err?.(e) }
+  }
+  run()
+  const t = setInterval(run, ms)
+  return () => { alive = false; clearInterval(t) }
+}
 export const subStudent = (classId, sid, cb, err) => db.onDoc(S(classId, sid), cb, err)
 export const subMissions = (classId, cb, err) =>
   db.onQuery(M(classId), [], (rows) => cb(rows.sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.createdAt - b.createdAt)), err)
@@ -175,21 +190,45 @@ function studentGain(student, exp) {
   return upd
 }
 
-/** 학급 공동 경험치·참여율·콤보 반영 */
-function classGain(cls, studentId, exp) {
+/**
+ * 인증 1건에 필요한 쓰기 묶음 — 학생 경험치·학급 경험치·오늘 참여자를 increment/arrayUnion으로 한 번에.
+ * 트랜잭션(읽고→쓰기)을 쓰지 않으므로 80명이 같은 순간에 눌러도 서로 기다리거나 실패하지 않는다.
+ */
+function gainOps(classId, studentId, exp) {
   const date = ymd()
-  const today = cls.today?.date === date ? { ...cls.today } : { date, participants: [] }
-  if (!today.participants.includes(studentId)) today.participants = [...today.participants, studentId]
-  const rate = Math.min(1, today.participants.length / Math.max(1, cls.studentCount || 1))
-  let combo = cls.comboDate === date ? !!cls.comboTriggered : false
-  let totalExp = (cls.totalExp || 0) + exp
-  const upd = { today, dailyRate: Math.round(rate * 100) / 100, comboDate: date }
-  if (!combo && rate >= COMBO_RATE) {
-    combo = true
-    totalExp += COMBO_BONUS
-    upd.comboAt = Date.now()
-  }
-  return { ...upd, totalExp, comboTriggered: combo }
+  return [
+    { type: 'update', path: S(classId, studentId), data: { currentExp: db.inc(exp), totalEarned: db.inc(exp) } },
+    { type: 'update', path: C(classId), data: { totalExp: db.inc(exp) } },
+    { type: 'merge', path: D(classId, date), data: { date, participants: db.union(studentId) } },
+  ]
+}
+
+/** 경험치가 100을 넘었으면 도감 등록 + 파트너 비우기 (학생 본인 문서만 건드리는 짧은 트랜잭션) */
+export async function completeIfFull(classId, sid) {
+  return db.transaction(async (tx) => {
+    const s = await tx.get(S(classId, sid))
+    if (!s || (s.currentExp || 0) < 100 || s.celebrate) return false
+    const upd = studentGain({ ...s, totalEarned: 0 }, 0)
+    delete upd.totalEarned
+    tx.update(S(classId, sid), upd)
+    return !!upd.celebrate
+  }).catch((e) => { console.warn('complete', e); return false })
+}
+
+/** 참여율 80% 돌파 시 하루 한 번 콤보 보너스 — 드물게만 트랜잭션 */
+async function maybeCombo(classId) {
+  const date = ymd()
+  const [cls, day] = await Promise.all([db.get(C(classId)), db.get(D(classId, date))])
+  if (!cls || !day || day.comboTriggered) return
+  if ((day.participants?.length || 0) / Math.max(1, cls.studentCount || 1) < COMBO_RATE) return
+  try {
+    await db.transaction(async (tx) => {
+      const d = await tx.get(D(classId, date))
+      if (!d || d.comboTriggered) return
+      tx.update(D(classId, date), { comboTriggered: true, comboAt: Date.now() })
+      tx.update(C(classId), { totalExp: db.inc(COMBO_BONUS) })
+    })
+  } catch (e) { console.warn('combo', e) } // 다른 기기가 먼저 발동한 경우 — 무시
 }
 
 export async function submitMission(classId, student, mission, { comment, emoji }) {
@@ -210,37 +249,36 @@ export async function submitMission(classId, student, mission, { comment, emoji 
     timestamp: Date.now(),
   }
   if (mission.type !== 'APPROVAL') {
-    return db.transaction(async (tx) => {
-      const s = await tx.get(S(classId, student.id))
-      const c = await tx.get(C(classId))
-      if (!s || !c) throw new Error('정보를 찾을 수 없어요.')
-      const lid = db.newId(L(classId))
-      tx.set(L(classId, lid), { ...log, status: 'APPROVED', approvedBy: '자동 승인', reviewedAt: Date.now() })
-      tx.update(S(classId, student.id), studentGain(s, log.exp))
-      tx.update(C(classId), classGain(c, student.id, log.exp))
-      return { status: 'APPROVED', id: lid }
-    })
+    const lid = db.newId(L(classId))
+    await db.batch([
+      { type: 'set', path: L(classId, lid), data: { ...log, status: 'APPROVED', approvedBy: '자동 승인', reviewedAt: Date.now() } },
+      ...gainOps(classId, student.id, log.exp),
+    ])
+    // 아래 두 가지는 실패해도 인증 자체는 이미 저장됨
+    if ((student.currentExp || 0) + log.exp >= 100) await completeIfFull(classId, student.id)
+    await maybeCombo(classId)
+    return { status: 'APPROVED', id: lid }
   }
   const id = await db.add(L(classId), { ...log, status: 'PENDING', approvedBy: '' })
   return { status: 'PENDING', id }
 }
 
 export async function reviewLog(classId, logId, approve, reviewer) {
-  return db.transaction(async (tx) => {
-    const log = await tx.get(L(classId, logId))
-    if (!log) throw new Error('기록을 찾을 수 없어요.')
-    if (log.status !== 'PENDING') throw new Error('이미 다른 친구가 처리했어요.')
-    if (!approve) {
-      tx.update(L(classId, logId), { status: 'REJECTED', approvedBy: reviewer, reviewedAt: Date.now() })
-      return 'REJECTED'
-    }
-    const s = await tx.get(S(classId, log.studentId))
-    const c = await tx.get(C(classId))
-    tx.update(L(classId, logId), { status: 'APPROVED', approvedBy: reviewer, reviewedAt: Date.now() })
-    if (s) tx.update(S(classId, log.studentId), studentGain(s, log.exp))
-    if (c) tx.update(C(classId), classGain(c, log.studentId, log.exp))
-    return 'APPROVED'
-  })
+  const already = new Error('이미 다른 친구가 처리했어요.')
+  const log = await db.get(L(classId, logId))
+  if (!log) throw new Error('기록을 찾을 수 없어요.')
+  if (log.status !== 'PENDING') throw already
+  const mark = { type: 'update', path: L(classId, logId), data: { status: approve ? 'APPROVED' : 'REJECTED', approvedBy: reviewer, reviewedAt: Date.now() } }
+  try {
+    // 보안 규칙이 'PENDING일 때만 상태 변경'을 보장 → 두 명이 동시에 승인해도 한 번만 반영(묶음 전체가 거절됨)
+    await db.batch(approve ? [mark, ...gainOps(classId, log.studentId, log.exp)] : [mark])
+  } catch (e) {
+    const now = await db.get(L(classId, logId)).catch(() => null)
+    if (now && now.status !== 'PENDING') throw already
+    throw e
+  }
+  if (approve) await maybeCombo(classId)
+  return approve ? 'APPROVED' : 'REJECTED'
 }
 
 // ─────────────── 체험용 데모 학급 ───────────────
@@ -323,8 +361,7 @@ export async function setupDemo() {
   await db.update(C(DEMO.code), {
     studentCount: DEMO_NAMES.length,
     totalExp: 760,
-    today: { date: today, participants: participantsToday },
-    dailyRate: Math.round((participantsToday.length / DEMO_NAMES.length) * 100) / 100,
   })
+  await db.set(D(DEMO.code, today), { date: today, participants: participantsToday, comboTriggered: false })
   return DEMO.code
 }

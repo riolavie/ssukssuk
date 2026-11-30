@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Maximize, Minimize, Tv, Zap } from 'lucide-react'
-import { db, subClass, subStudents, subLogsSince, normalizeCode, getClass } from '../lib/api'
+import { db, subClass, subStudents, subLogsSince, subDay, normalizeCode, getClass } from '../lib/api'
 import { useSub, useNow, navigate } from '../lib/hooks'
 import { ymd, hm } from '../lib/date'
 import { CLASS_OBJECTS, classLevel, CLASS_LEVEL_EXP, COMBO_RATE, COMBO_BONUS, THEMES, stageIndex } from '../lib/config'
 import { Button, Card, Spinner, Empty, Confetti, cx } from '../components/ui'
 import { ClassObject, GoldenFruits } from '../components/Growth'
+import { QR, joinUrl } from '../components/QR'
 
 export function DisplayEntry() {
   const [code, setCode] = useState(() => { try { return JSON.parse(localStorage.getItem('ssuk:tvCode')) || '' } catch { return '' } })
@@ -49,11 +50,13 @@ function DisplayInner({ classId }) {
   const [cls, clsErr] = useSub((cb, e) => subClass(classId, cb, e), [classId])
   const [students] = useSub((cb, e) => subStudents(classId, cb, e), [classId])
   const [logs] = useSub((cb, e) => subLogsSince(classId, today, cb, e), [classId, today])
+  const [day] = useSub((cb, e) => subDay(classId, today, cb, e), [classId, today])
 
   const [toasts, setToasts] = useState([])
   const [pulse, setPulse] = useState(0)
   const [comboShow, setComboShow] = useState(false)
   const [full, setFull] = useState(false)
+  const [bigQr, setBigQr] = useState(false)
   const seen = useRef(null)
   const prevCombo = useRef(null)
 
@@ -63,20 +66,25 @@ function DisplayInner({ classId }) {
     const approved = logs.filter((l) => l.status === 'APPROVED')
     if (seen.current === null) { seen.current = new Set(approved.map((l) => l.id)); return }
     const fresh = approved.filter((l) => !seen.current.has(l.id)).reverse()
-    fresh.forEach((l, i) => {
-      seen.current.add(l.id)
+    fresh.forEach((l) => seen.current.add(l.id))
+    if (!fresh.length) return
+    // 한꺼번에 많이 들어오면(80명 동시 실습) 하나로 묶어서 보여 줌
+    const items = fresh.length > 3
+      ? [{ group: fresh.length, exp: fresh.reduce((a, l) => a + (l.exp || 0), 0), names: fresh.slice(0, 3).map((l) => l.studentName) }]
+      : fresh
+    items.forEach((l, i) => {
       setTimeout(() => {
-        const id = l.id + Math.random()
-        setToasts((t) => [...t.slice(-3), { id, l }])
+        const id = Math.random()
+        setToasts((t) => [...t.slice(-2), { id, l }])
         setPulse((p) => p + 1)
-        setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4500)
-      }, i * 900)
+        setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4000)
+      }, i * 700)
     })
   }, [logs])
 
-  const combo = !!cls && cls.comboDate === today && cls.comboTriggered
+  const combo = !!day?.comboTriggered
   useEffect(() => {
-    if (!cls) return
+    if (!day) return
     if (prevCombo.current === false && combo) {
       setComboShow(true)
       const t = setTimeout(() => setComboShow(false), 9000)
@@ -84,7 +92,7 @@ function DisplayInner({ classId }) {
       return () => clearTimeout(t)
     }
     prevCombo.current = combo
-  }, [combo, cls])
+  }, [combo, day])
 
   // 화면 꺼짐 방지
   useEffect(() => {
@@ -98,7 +106,7 @@ function DisplayInner({ classId }) {
     return () => { lock?.release?.(); document.removeEventListener('visibilitychange', onVis); document.removeEventListener('fullscreenchange', onFs) }
   }, [])
 
-  const participants = useMemo(() => new Set(cls?.today?.date === today ? cls.today.participants : []), [cls, today])
+  const participants = useMemo(() => new Set(day?.participants || []), [day])
   const feed = useMemo(() => (logs || []).filter((l) => l.status === 'APPROVED' && (l.comment || l.emoji)).slice(0, 30), [logs])
 
   if (clsErr) return <Empty emoji="📡" title="연결할 수 없어요" desc="인터넷 연결이나 Firebase 설정을 확인해 주세요" />
@@ -115,6 +123,9 @@ function DisplayInner({ classId }) {
     <div className={cx('relative h-screen w-full overflow-hidden bg-gradient-to-br', obj.bg)}>
       {/* 상단 */}
       <header className="relative z-10 flex items-center gap-6 px-[2.5vw] pt-[2vh]">
+        <button onClick={() => setBigQr(true)} title="크게 보기" className="shrink-0 rounded-[1vh] bg-white p-[0.5vh] shadow">
+          <QR text={joinUrl(cls.code)} size={64} className="h-[7vh] w-[7vh]" />
+        </button>
         <div className="min-w-0">
           <p className="font-display text-[3.2vh] text-slate-800 leading-tight truncate">{cls.name}</p>
           <p className="text-[1.8vh] font-bold text-slate-500">접속 코드 <span className="rounded-lg bg-white/80 px-2 py-0.5 font-display tracking-widest text-slate-800">{cls.code}</span></p>
@@ -201,14 +212,30 @@ function DisplayInner({ classId }) {
         {toasts.map(({ id, l }) => (
           <div key={id} className="animate-slide-up flex items-center gap-[1vw] rounded-full bg-slate-900/85 px-[2vw] py-[1.2vh] text-white shadow-2xl">
             <Zap className="text-amber-300" size={28} />
-            <span className="text-[2.4vh] font-bold">
-              <span className="text-amber-300">{l.studentName}</span>님이 <span className="text-lime-300">{l.missionIcon} {l.missionTitle}</span> 에너지를 보냈습니다! <span className="text-amber-300">+{l.exp}</span>
-            </span>
+            {l.group ? (
+              <span className="text-[2.4vh] font-bold">
+                <span className="text-amber-300">{l.names.join(', ')}</span>님 외 <span className="text-lime-300">{l.group - l.names.length}명</span>이 에너지를 보냈습니다! <span className="text-amber-300">+{l.exp}</span>
+              </span>
+            ) : (
+              <span className="text-[2.4vh] font-bold">
+                <span className="text-amber-300">{l.studentName}</span>님이 <span className="text-lime-300">{l.missionIcon} {l.missionTitle}</span> 에너지를 보냈습니다! <span className="text-amber-300">+{l.exp}</span>
+              </span>
+            )}
           </div>
         ))}
       </div>
 
       {comboShow && <ComboCelebration />}
+      {bigQr && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-slate-900/60 backdrop-blur" onClick={() => setBigQr(false)}>
+          <div className="rounded-[4vh] bg-white p-[4vh] text-center shadow-2xl">
+            <p className="font-display text-[4.5vh] text-slate-800">📱 카메라로 찍고 들어오세요!</p>
+            <QR text={joinUrl(cls.code)} size={420} className="mx-auto my-[2vh] h-[55vh] w-[55vh]" />
+            <p className="text-[2.4vh] text-slate-500">또는 주소 입력 후 학급 코드 <b className="font-display tracking-widest text-emerald-700 text-[3.5vh]">{cls.code}</b></p>
+            <p className="mt-[1vh] text-[1.8vh] text-slate-400">{joinUrl(cls.code).replace(/^https?:\/\//, '').replace(/#\/join\/.*$/, '')} · 화면을 누르면 닫혀요</p>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

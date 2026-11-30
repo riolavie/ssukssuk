@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { LogOut, Sprout, BookOpen, ShieldCheck, Hourglass, CheckCircle2, RotateCcw, Sparkles, Users } from 'lucide-react'
-import { db, subClass, subStudent, subMissions, subLogsSince, subPendingLogs, submitMission, chooseTheme, ackCelebrate } from '../lib/api'
+import { db, pollClassStatus, subStudent, subMissions, subMyLogs, subPendingLogs, submitMission, chooseTheme, ackCelebrate, completeIfFull } from '../lib/api'
 import { useSub, useLocal, useNow, navigate } from '../lib/hooks'
-import { ymd, weekStart, timeAgo } from '../lib/date'
+import { ymd, weekStart } from '../lib/date'
 import { THEMES, THEME_LIST, MOOD_EMOJIS, COMMENT_MAX, stageIndex, classLevel, CLASS_OBJECTS, COMBO_RATE } from '../lib/config'
 import { Button, Card, Badge, Modal, Spinner, Empty, ProgressBar, Confetti, cx, useToast } from '../components/ui'
 import { GrowthScene, StageDots } from '../components/Growth'
@@ -39,28 +39,36 @@ function StudentHome({ classId, studentId, onLogout }) {
   const now = useNow(60000)
   const today = ymd(new Date(now))
   const week = weekStart(new Date(now))
-  const [cls] = useSub((cb, e) => subClass(classId, cb, e), [classId])
+  const [burst, setBurst] = useState(0)
+  // 학급 현황은 실시간 구독 대신 1분마다(+내가 인증할 때) 새로 읽음 → 80명 동시 접속에도 읽기 횟수 절약
+  const [polled] = useSub((cb, e) => pollClassStatus(classId, cb, e), [classId, burst])
   const [me] = useSub((cb, e) => subStudent(classId, studentId, cb, e), [classId, studentId])
   const [missions] = useSub((cb, e) => subMissions(classId, cb, e), [classId])
-  const [logs] = useSub((cb, e) => subLogsSince(classId, week, cb, e), [classId, week])
+  const [myLogs = []] = useSub((cb, e) => subMyLogs(classId, studentId, cb, e), [classId, studentId])
   const isApprover = (me?.authorities?.length || 0) > 0
   const [pending] = useSub(isApprover ? (cb, e) => subPendingLogs(classId, cb, e) : null, [classId, isApprover])
   const [tab, setTab] = useState('grow')
   const [openMission, setOpenMission] = useState(null)
-  const [burst, setBurst] = useState(0)
+  const [lastStatus, setLastStatus] = useState(null)
+  useEffect(() => { if (polled?.cls) setLastStatus(polled) }, [polled])
+  const status = polled?.cls ? polled : lastStatus
   const [confirmLogout, setConfirmLogout] = useState(false)
 
   // 학생이 삭제된 경우
   useEffect(() => { if (me === null) onLogout() }, [me, onLogout])
+  // 부장 승인으로 100%를 넘긴 경우 → 도감 등록
+  useEffect(() => {
+    if (me && me.currentTheme && (me.currentExp || 0) >= 100 && !me.celebrate) completeIfFull(classId, studentId)
+  }, [me, classId, studentId])
 
-  const myLogs = useMemo(() => (logs || []).filter((l) => l.studentId === studentId), [logs, studentId])
   const myPendingCount = myLogs.filter((l) => l.status === 'PENDING').length
   const toReview = useMemo(
     () => (pending || []).filter((l) => me?.authorities?.includes(l.approverTag)),
     [pending, me?.authorities],
   )
 
-  if (!me || !cls || !missions) return <Spinner />
+  const clsShown = status?.cls
+  if (!me || !clsShown || !missions) return <Spinner />
 
   // 파트너가 없으면 고르기 (축하 모달이 먼저)
   if (me.celebrate) return <CelebrateScreen me={me} onNext={() => ackCelebrate(classId, studentId)} />
@@ -80,7 +88,7 @@ function StudentHome({ classId, studentId, onLogout }) {
         <div className="mx-auto flex max-w-5xl items-center gap-3 px-4 h-16">
           <span className="grid h-11 w-11 place-items-center rounded-2xl bg-gradient-to-br from-lime-200 to-emerald-300 text-2xl">{theme.stages[stageIndex(me.currentExp)].emoji}</span>
           <div className="min-w-0 flex-1">
-            <p className="text-xs font-bold text-emerald-600 truncate">{cls.name}</p>
+            <p className="text-xs font-bold text-emerald-600 truncate">{clsShown.name}</p>
             <p className="font-display text-xl leading-tight truncate">{me.number}번 {me.name}</p>
           </div>
           <nav className="hidden sm:flex gap-1">
@@ -116,11 +124,10 @@ function StudentHome({ classId, studentId, onLogout }) {
                   <div className="mt-4"><StageDots themeId={me.currentTheme} exp={me.currentExp} /></div>
                 </div>
               </Card>
-              <ClassMini cls={cls} today={today} />
+              <ClassMini cls={clsShown} day={status?.day} />
             </div>
             <div className="space-y-5">
               <MissionList missions={missions} myLogs={myLogs} today={today} week={week} onOpen={setOpenMission} />
-              <FriendFeed logs={(logs || []).filter((l) => l.date === today && l.status === 'APPROVED' && l.comment)} />
             </div>
           </div>
         )}
@@ -179,11 +186,11 @@ function TabBtn({ t, active, onClick }) {
 }
 
 /** 학급 공동 목표 미니 카드 */
-function ClassMini({ cls, today }) {
+function ClassMini({ cls, day }) {
   const obj = CLASS_OBJECTS[cls.theme] || CLASS_OBJECTS.tree
   const lv = classLevel(cls.totalExp)
-  const rate = cls.today?.date === today ? cls.dailyRate || 0 : 0
-  const combo = cls.comboDate === today && cls.comboTriggered
+  const rate = Math.min(1, (day?.participants?.length || 0) / Math.max(1, cls.studentCount || 1))
+  const combo = !!day?.comboTriggered
   return (
     <Card className={cx('p-5 bg-gradient-to-br', obj.bg)}>
       <div className="flex items-center gap-4">
@@ -270,24 +277,6 @@ function MissionList({ missions, myLogs, today, week, onOpen }) {
           ))}
         </ul>
       )}
-    </Card>
-  )
-}
-
-function FriendFeed({ logs }) {
-  if (!logs.length) return null
-  return (
-    <Card className="p-5">
-      <h2 className="font-display text-xl mb-3">💬 친구들의 한마디</h2>
-      <ul className="flex gap-2 overflow-x-auto pb-1 scroll-thin">
-        {logs.slice(0, 12).map((l) => (
-          <li key={l.id} className="shrink-0 w-44 rounded-2xl bg-lime-50 p-3">
-            <p className="text-2xl">{l.emoji}</p>
-            <p className="font-bold text-slate-700 leading-snug">“{l.comment}”</p>
-            <p className="mt-1 text-xs text-slate-400">{l.studentName} · {timeAgo(l.timestamp)}</p>
-          </li>
-        ))}
-      </ul>
     </Card>
   )
 }

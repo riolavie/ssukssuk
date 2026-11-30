@@ -18,10 +18,21 @@ service cloud.firestore {
       allow read: if signedIn();
       allow create: if signedIn() && request.resource.data.ownerUid == request.auth.uid;
       allow delete: if isOwner(classId);
-      // 학생 인증/승인 시 경험치·참여율·콤보 갱신
+      // 학생 인증/승인 시 학급 공동 경험치 증가만 허용
       allow update: if isOwner(classId)
-        || (signedIn() && onlyChanges(['totalExp', 'today', 'dailyRate', 'comboTriggered', 'comboDate', 'comboAt'])
-            && request.resource.data.totalExp >= resource.data.totalExp);
+        || (signedIn() && onlyChanges(['totalExp'])
+            && request.resource.data.totalExp > resource.data.totalExp
+            && request.resource.data.totalExp <= resource.data.totalExp + 200);
+
+      // 날짜별 참여자 · 80% 콤보 (classes/{id}/days/{YYYY-MM-DD})
+      match /days/{date} {
+        allow read: if signedIn();
+        allow create: if signedIn();
+        allow update: if isOwner(classId)
+          || (signedIn() && onlyChanges(['date', 'participants', 'comboTriggered', 'comboAt'])
+              && request.resource.data.participants.size() >= resource.data.participants.size());
+        allow delete: if isOwner(classId);
+      }
 
       match /students/{studentId} {
         allow read: if signedIn();

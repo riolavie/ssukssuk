@@ -6,11 +6,14 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "loadtest:build": "VITE_FIREBASE_API_KEY=demo VITE_FIREBASE_PROJECT_ID=demo-ssuk VITE_FIREBASE_AUTH_DOMAIN=localhost VITE_FIREBASE_APP_ID=demo VITE_FIRESTORE_EMULATOR=127.0.0.1:8080 VITE_AUTH_EMULATOR=127.0.0.1:9099 vite build --ssr src/lib/api.js --outDir loadtest/.build --emptyOutDir",
+    "loadtest": "npm run loadtest:build && node loadtest/run.mjs"
   },
   "dependencies": {
     "firebase": "^12.19.0",
     "lucide-react": "^1.84.0",
+    "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

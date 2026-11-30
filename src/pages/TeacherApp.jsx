@@ -6,13 +6,14 @@ import {
 import {
   db, isDemoMode, DEMO, createClass, listMyClasses, subClass, subStudents, subMissions, subLogsOn, subPendingLogs,
   addMission, updateMission, deleteMission, addStudent, bulkAddStudents, parseRoster, updateStudent, resetPin,
-  deleteStudent, updateClass, resetClassProgress, listLogsBetween,
+  deleteStudent, updateClass, resetClassProgress, listLogsBetween, subDay,
 } from '../lib/api'
 import { useAuth, useSub, useLocal, navigate } from '../lib/hooks'
 import { ymd, weekStart, prettyDate, hm } from '../lib/date'
 import { CLASS_OBJECTS, MISSION_ICONS, THEMES, classLevel, stageIndex, APP_NAME } from '../lib/config'
 import { Button, Card, Badge, Modal, Spinner, Empty, Field, Input, Toggle, ProgressBar, inputCls, cx, useToast, authErrorMessage } from '../components/ui'
 import { ReviewList } from '../components/ReviewList'
+import { QR, joinUrl } from '../components/QR'
 
 export default function TeacherApp() {
   const user = useAuth()
@@ -238,12 +239,13 @@ function TodayTab({ classId, cls, students, setTab }) {
   const today = ymd()
   const [logs] = useSub((cb, e) => subLogsOn(classId, today, cb, e), [classId, today])
   const [pending] = useSub((cb, e) => subPendingLogs(classId, cb, e), [classId])
-  const participants = new Set(cls.today?.date === today ? cls.today.participants : [])
+  const [day] = useSub((cb, e) => subDay(classId, today, cb, e), [classId, today])
+  const participants = new Set(day?.participants || [])
   const rate = students.length ? participants.size / students.length : 0
   const lv = classLevel(cls.totalExp)
   const obj = CLASS_OBJECTS[cls.theme] || CLASS_OBJECTS.tree
   const notYet = students.filter((s) => !participants.has(s.id))
-  const studentUrl = `${location.origin}${location.pathname}#/student`
+  const studentUrl = joinUrl(cls.code)
   const copy = (t) => navigator.clipboard?.writeText(t).then(() => toast('복사했어요'))
 
   if (!students.length) {
@@ -264,7 +266,7 @@ function TodayTab({ classId, cls, students, setTab }) {
       </div>
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <Stat label="오늘 참여" value={`${participants.size} / ${students.length}명`} sub={<ProgressBar value={rate * 100} height="h-2" barClass={rate >= 0.8 ? 'from-amber-300 to-orange-400' : 'from-sky-400 to-violet-400'} />} />
-        <Stat label="참여율" value={`${Math.round(rate * 100)}%`} sub={cls.comboDate === today && cls.comboTriggered ? '🌈 80% 콤보 달성!' : '80% 달성 시 보너스'} />
+        <Stat label="참여율" value={`${Math.round(rate * 100)}%`} sub={day?.comboTriggered ? '🌈 80% 콤보 달성!' : '80% 달성 시 보너스'} />
         <Stat label="승인 대기" value={`${pending?.length ?? '-'}건`} sub="부장 학생 또는 선생님이 승인" />
         <Stat label={`우리 반 ${obj.name}`} value={`Lv.${lv.level}`} sub={`누적 에너지 ${cls.totalExp.toLocaleString()}`} />
       </div>
@@ -272,15 +274,18 @@ function TodayTab({ classId, cls, students, setTab }) {
       <Card className="p-5 flex flex-col md:flex-row gap-4 md:items-center bg-gradient-to-r from-emerald-50 to-sky-50">
         <div className="flex-1">
           <p className="font-bold text-slate-700">학생 접속 안내</p>
-          <p className="text-sm text-slate-500">아래 주소에 접속 → 학급 코드 입력 → 이름 선택 → PIN 4자리</p>
+          <p className="text-sm text-slate-500">QR을 찍거나 아래 주소로 접속하면 학급 코드가 자동으로 입력돼요 → 이름 선택 → PIN 4자리.<br />교실 TV 화면 왼쪽 위 QR을 누르면 크게 보여요.</p>
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <code className="rounded-xl bg-white px-3 py-1.5 text-sm ring-1 ring-slate-200">{studentUrl}</code>
             <Button variant="secondary" size="sm" onClick={() => copy(studentUrl)}><Copy size={14} /> 주소 복사</Button>
           </div>
         </div>
-        <div className="text-center rounded-2xl bg-white px-6 py-3 ring-1 ring-slate-200">
-          <p className="text-xs font-bold text-slate-400">학급 코드</p>
-          <p className="font-display text-4xl tracking-widest text-emerald-700">{cls.code}</p>
+        <div className="flex items-center gap-4 rounded-2xl bg-white px-4 py-3 ring-1 ring-slate-200">
+          <QR text={studentUrl} size={96} />
+          <div className="text-center">
+            <p className="text-xs font-bold text-slate-400">학급 코드</p>
+            <p className="font-display text-4xl tracking-widest text-emerald-700">{cls.code}</p>
+          </div>
         </div>
       </Card>
 
@@ -638,6 +643,10 @@ function BulkModal({ classId, nextNo, onClose }) {
         placeholder={'1 김하늘 1234\n2 이도윤 5678\n3,박서연,2468\n4\t최지호'}
         className="mt-3 w-full rounded-2xl border-2 border-slate-200 p-4 font-mono outline-none focus:border-emerald-400"
       />
+      <div className="mt-2 flex flex-wrap items-center gap-2 rounded-2xl bg-amber-50 p-3 text-sm">
+        <span className="font-bold text-amber-800">연수·실습용 빠른 생성</span>
+        <QuickGen nextNo={nextNo} onMake={setText} />
+      </div>
       <label className="mt-2 inline-flex cursor-pointer items-center gap-2 text-sm font-bold text-emerald-700">
         <Upload size={16} /> CSV/텍스트 파일 불러오기
         <input type="file" accept=".csv,.txt,text/csv,text/plain" className="hidden" onChange={onFile} />
@@ -656,6 +665,20 @@ function BulkModal({ classId, nextNo, onClose }) {
         <Button className="flex-1" disabled={!rows.length || errors.length > 0} loading={busy} onClick={submit}>{rows.length}명 등록하기</Button>
       </div>
     </Modal>
+  )
+}
+
+function QuickGen({ nextNo, onMake }) {
+  const [n, setN] = useState(80)
+  const [prefix, setPrefix] = useState('참가자')
+  return (
+    <>
+      <input value={prefix} onChange={(e) => setPrefix(e.target.value)} className="h-9 w-24 rounded-xl border-2 border-amber-200 px-2" aria-label="이름 앞글자" />
+      <input type="number" min={1} max={200} value={n} onChange={(e) => setN(Math.max(1, Math.min(200, Number(e.target.value) || 1)))} className="h-9 w-20 rounded-xl border-2 border-amber-200 px-2" aria-label="인원" />
+      <span className="text-amber-800">명</span>
+      <Button type="button" variant="sun" size="sm" onClick={() => onMake(Array.from({ length: n }, (_, i) => `${nextNo + i} ${prefix}${nextNo + i} 0000`).join('\n'))}>목록 채우기</Button>
+      <span className="text-xs text-amber-700/80">예: 1 참가자1 0000 … (PIN 모두 0000)</span>
+    </>
   )
 }
 
