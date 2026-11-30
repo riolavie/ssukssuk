@@ -13,7 +13,7 @@ npm install
 npm run dev
 ```
 
-`.env.local`이 없으면 **체험 모드**로 동작합니다. 데이터는 이 브라우저(localStorage)에 저장되고,
+`VITE_DEMO_MODE=1 npm run dev`로 실행하면 **체험 모드**로 동작합니다(Firebase에 연결하지 않음). 데이터는 이 브라우저(localStorage)에 저장되고,
 같은 컴퓨터의 다른 탭과 실시간으로 동기화돼요. 첫 화면의 **[예시 학급 만들기]**를 누르면 24명 학급이 만들어집니다.
 
 | 역할 | 접속 정보 |
@@ -39,13 +39,12 @@ Firebase 값을 등록하지 않으면 **체험 모드**로 배포됩니다(각 
 2. **Authentication → 로그인 방법**에서 **이메일/비밀번호**, **Google**, **익명** 사용 설정
 3. **Authentication → 설정 → 승인된 도메인**에 `<아이디>.github.io` 추가
 4. **Firestore Database** 생성 → `firestore.rules` 내용을 **규칙** 탭에 붙여넣고 게시
-5. GitHub 저장소 **Settings → Secrets and variables → Actions → New repository secret**에 아래 6개 등록
-   (값은 Firebase 웹 앱 설정에서 복사)
-   - `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`
-   - `VITE_FIREBASE_STORAGE_BUCKET`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, `VITE_FIREBASE_APP_ID`
-6. **Actions** 탭에서 `Deploy to GitHub Pages` → **Run workflow** (또는 아무 변경이나 push)
+5. Firebase 웹 앱 설정값을 `src/lib/firebaseConfig.js`에 넣고 `main`에 올리면 자동 배포돼요.
+   (웹 설정값은 비밀번호가 아닌 공개 값이에요. 데이터 보호는 보안 규칙이 담당해요.
+   GitHub Secrets의 `VITE_FIREBASE_*`로 덮어쓸 수도 있어요.)
 
-로컬에서 Firebase로 개발하려면 `.env.example`을 `.env.local`로 복사해 같은 값을 넣으세요.
+- 이 저장소는 Firebase 프로젝트 `ssukssuk-8c926`에 연결되어 있어요.
+- 로컬에서 체험 모드로 실행: `VITE_DEMO_MODE=1 npm run dev`
 
 > Firestore 쿼리는 단일 필드 조건만 사용하므로 별도의 복합 색인이 필요 없습니다.
 

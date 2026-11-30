@@ -4,3 +4,4 @@ dist
 .env*.local
 loadtest/.build
 *-debug.log
+loadtest/.build-real

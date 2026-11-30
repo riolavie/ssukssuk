@@ -3,19 +3,24 @@
 // ─────────────────────────────────────────────
 import { createFirebaseAdapter } from './backend/firebaseAdapter'
 import { createLocalAdapter } from './backend/localAdapter'
+import { FIREBASE_CONFIG } from './firebaseConfig'
 import { ymd, weekStart, addDays } from './date'
 import { COMBO_BONUS, COMBO_RATE, DEFAULT_DEPARTMENTS, SAMPLE_MISSIONS, pickFinal, THEME_LIST, MOOD_EMOJIS } from './config'
 
+// 환경변수(VITE_FIREBASE_*)가 있으면 우선, 없으면 firebaseConfig.js 값 사용
+const env = import.meta.env
 const fbConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
-  appId: import.meta.env.VITE_FIREBASE_APP_ID,
+  apiKey: env.VITE_FIREBASE_API_KEY || FIREBASE_CONFIG.apiKey,
+  authDomain: env.VITE_FIREBASE_AUTH_DOMAIN || FIREBASE_CONFIG.authDomain,
+  projectId: env.VITE_FIREBASE_PROJECT_ID || FIREBASE_CONFIG.projectId,
+  storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET || FIREBASE_CONFIG.storageBucket,
+  messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID || FIREBASE_CONFIG.messagingSenderId,
+  appId: env.VITE_FIREBASE_APP_ID || FIREBASE_CONFIG.appId,
 }
+// 체험 모드 강제: VITE_DEMO_MODE=1 npm run dev
+const forceDemo = env.VITE_DEMO_MODE === '1'
 
-export const db = fbConfig.apiKey && fbConfig.projectId ? createFirebaseAdapter(fbConfig) : createLocalAdapter()
+export const db = !forceDemo && fbConfig.apiKey && fbConfig.projectId ? createFirebaseAdapter(fbConfig) : createLocalAdapter()
 export const isDemoMode = db.mode === 'local'
 
 const C = (classId) => `classes/${classId}`
