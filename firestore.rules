@@ -1,0 +1,50 @@
+rules_version = '2';
+// 쑥쑥 우리반 — Firestore 보안 규칙
+// · 교사(학급 소유자): 자기 학급의 모든 데이터 읽기/쓰기
+// · 학생/TV(익명 로그인): 학급 데이터 읽기, 정해진 필드만 수정
+//   (학생 계정은 이메일이 없는 익명 로그인이라 '누가 어떤 학생인지'를 서버가 알 수 없습니다.
+//    초등 교실용으로 실용성을 택한 구조이며, 더 엄격히 하려면 Cloud Functions로 PIN 검증을 옮기세요.)
+service cloud.firestore {
+  match /databases/{db}/documents {
+    function signedIn() { return request.auth != null; }
+    function isOwner(classId) {
+      return signedIn() && get(/databases/$(db)/documents/classes/$(classId)).data.ownerUid == request.auth.uid;
+    }
+    function onlyChanges(keys) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
+    }
+
+    match /classes/{classId} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow delete: if isOwner(classId);
+      // 학생 인증/승인 시 경험치·참여율·콤보 갱신
+      allow update: if isOwner(classId)
+        || (signedIn() && onlyChanges(['totalExp', 'today', 'dailyRate', 'comboTriggered', 'comboDate', 'comboAt'])
+            && request.resource.data.totalExp >= resource.data.totalExp);
+
+      match /students/{studentId} {
+        allow read: if signedIn();
+        allow create, delete: if isOwner(classId);
+        allow update: if isOwner(classId)
+          || (signedIn() && onlyChanges(['currentTheme', 'currentExp', 'totalEarned', 'collection', 'celebrate']));
+      }
+
+      match /missions/{missionId} {
+        allow read: if signedIn();
+        allow write: if isOwner(classId);
+      }
+
+      match /logs/{logId} {
+        allow read: if signedIn();
+        allow create: if signedIn()
+          && request.resource.data.status in ['PENDING', 'APPROVED']
+          && request.resource.data.comment.size() <= 15;
+        allow update: if isOwner(classId)
+          || (signedIn() && resource.data.status == 'PENDING'
+              && onlyChanges(['status', 'approvedBy', 'reviewedAt']));
+        allow delete: if isOwner(classId);
+      }
+    }
+  }
+}

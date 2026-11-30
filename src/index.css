@@ -1,0 +1,47 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Pretendard Variable", Pretendard, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  --font-display: "Jua", "Pretendard Variable", sans-serif;
+
+  --animate-float: float 3.2s ease-in-out infinite;
+  --animate-sway: sway 4s ease-in-out infinite;
+  --animate-pop: pop 0.45s cubic-bezier(.2, 1.6, .4, 1) both;
+  --animate-shake: shake 0.4s ease-in-out;
+  --animate-rise: rise 1.4s ease-out forwards;
+  --animate-slide-up: slideUp 0.35s ease-out both;
+  --animate-slide-in: slideIn 0.5s cubic-bezier(.2, 1.2, .4, 1) both;
+  --animate-beam: beam 1.4s ease-out forwards;
+  --animate-rainbow: rainbow 4s ease-in-out forwards;
+  --animate-fall: fall linear forwards;
+  --animate-glow: glow 1.6s ease-in-out infinite;
+
+  @keyframes float { 0%, 100% { transform: translateY(0) } 50% { transform: translateY(-10px) } }
+  @keyframes sway { 0%, 100% { transform: rotate(-3deg) } 50% { transform: rotate(3deg) } }
+  @keyframes pop { 0% { transform: scale(.4); opacity: 0 } 100% { transform: scale(1); opacity: 1 } }
+  @keyframes shake { 0%, 100% { transform: translateX(0) } 20%, 60% { transform: translateX(-10px) } 40%, 80% { transform: translateX(10px) } }
+  @keyframes rise { 0% { transform: translateY(0) scale(.6); opacity: 0 } 15% { opacity: 1 } 100% { transform: translateY(-220px) scale(1.2); opacity: 0 } }
+  @keyframes slideUp { 0% { transform: translateY(24px); opacity: 0 } 100% { transform: translateY(0); opacity: 1 } }
+  @keyframes slideIn { 0% { transform: translateX(60px) scale(.9); opacity: 0 } 100% { transform: translateX(0) scale(1); opacity: 1 } }
+  @keyframes beam { 0% { transform: scaleY(0); opacity: 0 } 30% { opacity: 1 } 100% { transform: scaleY(1); opacity: 0 } }
+  @keyframes rainbow { 0% { opacity: 0; transform: scale(.6) } 15% { opacity: 1; transform: scale(1) } 85% { opacity: 1 } 100% { opacity: 0 } }
+  @keyframes fall { 0% { transform: translateY(-10vh) rotate(0deg) } 100% { transform: translateY(110vh) rotate(540deg) } }
+  @keyframes glow { 0%, 100% { filter: drop-shadow(0 0 6px rgba(250, 204, 21, .5)) } 50% { filter: drop-shadow(0 0 22px rgba(250, 204, 21, .95)) } }
+}
+
+html, body, #root { height: 100%; }
+body {
+  @apply bg-lime-50 text-slate-800 antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+.font-display { letter-spacing: 0.01em; }
+.no-select { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.scroll-thin::-webkit-scrollbar { width: 6px; height: 6px }
+.scroll-thin::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 99px }
+.dotted-bg {
+  background-image: radial-gradient(rgba(132, 204, 22, .18) 1.5px, transparent 1.5px);
+  background-size: 22px 22px;
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+}
