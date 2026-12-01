@@ -132,6 +132,7 @@ function TeacherAuth() {
   const [pw, setPw] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
+  const [findOpen, setFindOpen] = useState(false)
   const submit = async (e) => {
     e.preventDefault()
     setBusy(true); setErr('')
@@ -169,10 +170,9 @@ function TeacherAuth() {
             {mode === 'signup' && !isDemoMode && <p className="text-xs text-slate-500">가입하면 인증 메일이 가요. 메일 인증 후 사용 신청을 보내면, 관리자가 승인한 뒤부터 학급을 만들 수 있어요.</p>}
             <Button className="w-full" loading={busy}>{mode === 'login' ? '로그인' : '가입하고 시작하기'}</Button>
             {mode === 'login' && !isDemoMode && (
-              <button type="button" className="w-full text-center text-sm text-slate-400 underline"
-                onClick={() => (email.trim() ? db.resetPassword(email.trim()).then(() => toast('비밀번호 재설정 메일을 보냈어요')).catch((e2) => toast(authErrorMessage(e2), 'error')) : setErr('이메일을 먼저 입력해 주세요.'))}>
-                비밀번호를 잊었어요
-              </button>
+              <Button type="button" variant="ghost" className="w-full" onClick={() => setFindOpen(true)}>
+                <KeyRound size={18} /> 아이디·비밀번호 찾기
+              </Button>
             )}
           </form>
           {!isDemoMode && (
@@ -186,7 +186,52 @@ function TeacherAuth() {
           )}
         </Card>
       </div>
+      <FindAccount open={findOpen} onClose={() => setFindOpen(false)} initialEmail={email} />
     </div>
+  )
+}
+
+function FindAccount({ open, onClose, initialEmail }) {
+  const toast = useToast()
+  const [email, setEmail] = useState(initialEmail || '')
+  const [busy, setBusy] = useState(false)
+  const [sent, setSent] = useState(false)
+  useEffect(() => { if (open) { setEmail(initialEmail || ''); setSent(false) } }, [open, initialEmail])
+  const send = async (e) => {
+    e.preventDefault()
+    setBusy(true)
+    try { await db.resetPassword(email.trim()); setSent(true) }
+    catch (e2) { toast(authErrorMessage(e2), 'error') }
+    finally { setBusy(false) }
+  }
+  return (
+    <Modal open={open} onClose={onClose} title="아이디·비밀번호 찾기">
+      <div className="rounded-2xl bg-sky-50 p-4">
+        <p className="font-bold text-sky-900">🆔 아이디</p>
+        <p className="mt-1 text-sm leading-relaxed text-sky-900/80">
+          아이디는 <b>가입할 때 쓴 이메일 주소</b>예요. (학교 메일, 개인 메일 등)<br />
+          <b>Google 계정으로 가입했다면</b> 로그인 화면의 [Google 계정으로 계속하기]를 누르면 돼요.<br />
+          어떤 메일로 가입했는지 모르겠으면 관리자에게 이름으로 물어보세요. 관리자는 가입 메일을 확인할 수 있어요.
+        </p>
+      </div>
+      <div className="mt-4 rounded-2xl bg-amber-50 p-4">
+        <p className="font-bold text-amber-900">🔑 비밀번호</p>
+        <p className="mt-1 text-sm leading-relaxed text-amber-900/80">
+          비밀번호는 암호화돼 있어서 <b>관리자도 볼 수 없어요.</b> 대신 메일로 새 비밀번호를 정할 수 있어요.
+        </p>
+        {sent ? (
+          <div className="mt-3 rounded-xl bg-white p-3 text-sm text-slate-700">
+            ✅ <b>{email}</b>(으)로 가입돼 있다면 비밀번호 재설정 메일이 가요.<br />
+            메일의 링크에서 새 비밀번호를 정한 뒤 다시 로그인하세요. 메일이 안 보이면 <b>스팸함</b>도 확인해 주세요.
+          </div>
+        ) : (
+          <form onSubmit={send} className="mt-3 flex flex-col sm:flex-row gap-2">
+            <Input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="가입한 이메일" autoComplete="email" />
+            <Button variant="sun" className="shrink-0" loading={busy}>재설정 메일 받기</Button>
+          </form>
+        )}
+      </div>
+    </Modal>
   )
 }
 

@@ -15,6 +15,7 @@ export function createFirebaseAdapter(config) {
   // 부하 테스트에서 한 프로세스에 여러 클라이언트를 띄울 때만 앱 이름을 다르게 줌
   const app = initializeApp(config, globalThis.__SSUK_APP_NAME__ || undefined)
   const auth = getAuth(app)
+  auth.languageCode = 'ko' // 인증·비밀번호 재설정 메일을 한국어로
   const db = getFirestore(app)
   // 부하 테스트용: VITE_FIRESTORE_EMULATOR=localhost:8080
   const emu = import.meta.env.VITE_FIRESTORE_EMULATOR
