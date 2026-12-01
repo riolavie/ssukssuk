@@ -41,6 +41,28 @@ function randomCode() {
   return s
 }
 
+// ─────────────── 교사 승인 ───────────────
+// admins/{uid}      : 관리자 (Firebase 콘솔에서 직접 만듦)
+// teachers/{uid}    : 교사 사용 신청 { email, name, school, note, status: pending|approved|rejected }
+export async function getTeacherAccess(uid) {
+  if (isDemoMode) return { admin: true, status: 'approved' }
+  const [admin, profile] = await Promise.all([
+    db.get(`admins/${uid}`).catch(() => null),
+    db.get(`teachers/${uid}`).catch(() => null),
+  ])
+  return { admin: !!admin, status: profile?.status || null, profile }
+}
+export const subTeacherProfile = (uid, cb, err) => db.onDoc(`teachers/${uid}`, cb, err)
+export const requestTeacherAccess = (user, { name, school, note }) =>
+  db.set(`teachers/${user.uid}`, {
+    email: user.email, name: name.trim(), school: school.trim(), note: (note || '').trim(),
+    provider: user.provider || '', status: 'pending', createdAt: Date.now(),
+  })
+export const subTeacherRequests = (cb, err) =>
+  db.onQuery('teachers', [], (rows) => cb(rows.sort((a, b) => b.createdAt - a.createdAt)), err)
+export const setTeacherStatus = (uid, status, by) => db.update(`teachers/${uid}`, { status, decidedAt: Date.now(), decidedBy: by || '' })
+export const addTeacherByAdmin = (uid, data) => db.set(`teachers/${uid}`, data)
+
 // ─────────────── 학급 ───────────────
 export async function createClass(ownerUid, { name, code, theme = 'tree' }) {
   let classId = normalizeCode(code)
@@ -223,7 +245,10 @@ export async function completeIfFull(classId, sid) {
 /** 참여율 80% 돌파 시 하루 한 번 콤보 보너스 — 드물게만 트랜잭션 */
 async function maybeCombo(classId) {
   const date = ymd()
-  const [cls, day] = await Promise.all([db.get(C(classId)), db.get(D(classId, date))])
+  let cls, day
+  try {
+    ;[cls, day] = await Promise.all([db.get(C(classId)), db.get(D(classId, date))])
+  } catch (e) { console.warn('combo check', e); return } // 인증은 이미 저장됨 — 다음 인증 때 다시 확인
   if (!cls || !day || day.comboTriggered) return
   if ((day.participants?.length || 0) / Math.max(1, cls.studentCount || 1) < COMBO_RATE) return
   try {
@@ -259,9 +284,11 @@ export async function submitMission(classId, student, mission, { comment, emoji 
       { type: 'set', path: L(classId, lid), data: { ...log, status: 'APPROVED', approvedBy: '자동 승인', reviewedAt: Date.now() } },
       ...gainOps(classId, student.id, log.exp),
     ])
-    // 아래 두 가지는 실패해도 인증 자체는 이미 저장됨
-    if ((student.currentExp || 0) + log.exp >= 100) await completeIfFull(classId, student.id)
-    await maybeCombo(classId)
+    // 아래 두 가지는 실패해도 인증 자체는 이미 저장됨 → 오류로 보여 주지 않음
+    try {
+      if ((student.currentExp || 0) + log.exp >= 100) await completeIfFull(classId, student.id)
+      await maybeCombo(classId)
+    } catch (e) { console.warn('after submit', e) }
     return { status: 'APPROVED', id: lid }
   }
   const id = await db.add(L(classId), { ...log, status: 'PENDING', approvedBy: '' })
@@ -282,7 +309,7 @@ export async function reviewLog(classId, logId, approve, reviewer) {
     if (now && now.status !== 'PENDING') throw already
     throw e
   }
-  if (approve) await maybeCombo(classId)
+  if (approve) await maybeCombo(classId).catch(() => {})
   return approve ? 'APPROVED' : 'REJECTED'
 }
 

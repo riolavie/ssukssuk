@@ -24,6 +24,11 @@ const stats = (arr) => {
 // ── 1. 교사: 학급 생성 + 80명 등록
 const teacher = await client()
 const uid = await teacher.db.signUpEmail(`t${Date.now()}@test.kr`, 'pw123456')
+// 승인 제도: 테스트 교사를 관리자로 지정 (에뮬레이터 관리자 권한)
+await fetch(`http://127.0.0.1:8080/v1/projects/demo-ssuk/databases/(default)/documents/admins/${uid}`, {
+  method: 'PATCH', headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' },
+  body: JSON.stringify({ fields: { note: { stringValue: 'loadtest' } } }),
+})
 console.log('교사 로그인 완료')
 const classId = await teacher.createClass(uid, { name: '부하 테스트 반' })
 console.log('학급 생성 완료')

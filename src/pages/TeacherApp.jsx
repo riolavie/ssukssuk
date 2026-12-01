@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   LayoutDashboard, ListChecks, Users, BarChart3, Settings, LogOut, Plus, Tv, Copy, Pencil, Trash2,
-  KeyRound, Upload, Download, Home, ChevronDown, Check, RefreshCw,
+  KeyRound, Upload, Download, Home, ChevronDown, Check, RefreshCw, ShieldCheck, MailCheck, Hourglass, Ban,
 } from 'lucide-react'
 import {
   db, isDemoMode, DEMO, createClass, listMyClasses, subClass, subStudents, subMissions, subLogsOn, subPendingLogs,
   addMission, updateMission, deleteMission, addStudent, bulkAddStudents, parseRoster, updateStudent, resetPin,
   deleteStudent, updateClass, resetClassProgress, listLogsBetween, subDay,
+  getTeacherAccess, subTeacherProfile, requestTeacherAccess, subTeacherRequests, setTeacherStatus,
 } from '../lib/api'
 import { useAuth, useSub, useLocal, navigate } from '../lib/hooks'
 import { ymd, weekStart, prettyDate, hm } from '../lib/date'
@@ -19,7 +20,108 @@ export default function TeacherApp() {
   const user = useAuth()
   if (user === undefined) return <Spinner />
   if (!user || user.anonymous) return <TeacherAuth />
-  return <TeacherShell user={user} />
+  return <TeacherGate key={user.uid} user={user} />
+}
+
+// ───────────────────────── 사용 승인 관문 ─────────────────────────
+function TeacherGate({ user: initialUser }) {
+  const [user, setUser] = useState(initialUser)
+  const [access, setAccess] = useState(null)
+  const [profile] = useSub(isDemoMode ? null : (cb, e) => subTeacherProfile(user.uid, cb, e), [user.uid])
+  useEffect(() => {
+    getTeacherAccess(user.uid).then(setAccess).catch(() => setAccess({ admin: false, status: null }))
+  }, [user.uid])
+
+  if (!access) return <Spinner />
+  const status = isDemoMode ? 'approved' : profile === undefined ? access.status : profile?.status || null
+  if (access.admin || status === 'approved') return <TeacherShell user={user} admin={access.admin} />
+  if (user.provider === 'password' && !user.emailVerified) return <VerifyEmail user={user} onVerified={setUser} />
+  if (!status) return <RequestAccess user={user} />
+  return <PendingAccess status={status} profile={profile || access.profile} />
+}
+
+function GateCard({ emoji, title, children }) {
+  return (
+    <div className="min-h-full grid place-items-center dotted-bg p-4">
+      <Card className="w-full max-w-md p-8">
+        <div className="text-center">
+          <div className="text-5xl">{emoji}</div>
+          <h1 className="mt-2 font-display text-3xl">{title}</h1>
+        </div>
+        {children}
+        <button onClick={() => db.signOut()} className="mt-6 w-full text-center text-sm text-slate-400 underline">다른 계정으로 로그인</button>
+      </Card>
+    </div>
+  )
+}
+
+function VerifyEmail({ user, onVerified }) {
+  const toast = useToast()
+  const [busy, setBusy] = useState(false)
+  const check = async () => {
+    setBusy(true)
+    try {
+      const u = await db.reloadUser()
+      if (u?.emailVerified) onVerified(u)
+      else toast('아직 인증되지 않았어요. 메일의 링크를 눌러 주세요', 'error')
+    } finally { setBusy(false) }
+  }
+  return (
+    <GateCard emoji="📧" title="이메일을 인증해 주세요">
+      <p className="mt-3 text-center text-slate-600">
+        <b>{user.email}</b>(으)로 인증 메일을 보냈어요.<br />메일의 링크를 누른 뒤 아래 버튼을 눌러 주세요.
+      </p>
+      <p className="mt-2 text-center text-xs text-slate-400">메일이 안 보이면 스팸함도 확인해 주세요.</p>
+      <Button className="mt-6 w-full" onClick={check} loading={busy}><MailCheck size={18} /> 인증했어요</Button>
+      <Button variant="secondary" className="mt-3 w-full" onClick={() => db.sendVerification().then(() => toast('인증 메일을 다시 보냈어요')).catch((e) => toast(authErrorMessage(e), 'error'))}>
+        인증 메일 다시 보내기
+      </Button>
+    </GateCard>
+  )
+}
+
+function RequestAccess({ user }) {
+  const toast = useToast()
+  const [f, setF] = useState({ name: user.name || '', school: '', note: '' })
+  const [busy, setBusy] = useState(false)
+  const submit = async (e) => {
+    e.preventDefault()
+    setBusy(true)
+    try { await requestTeacherAccess(user, f) } catch (e2) { toast(authErrorMessage(e2), 'error'); setBusy(false) }
+  }
+  return (
+    <GateCard emoji="🙋" title="사용 신청">
+      <p className="mt-2 text-center text-slate-500 text-sm">{APP_NAME}는 관리자가 승인한 선생님만 학급을 만들 수 있어요.<br />아래 정보를 보내면 관리자가 확인 후 승인해요.</p>
+      <form onSubmit={submit} className="mt-6 space-y-4">
+        <Field label="이메일"><Input value={user.email || ''} disabled /></Field>
+        <Field label="이름"><Input required maxLength={20} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="예: 홍길동" /></Field>
+        <Field label="학교 / 소속"><Input required maxLength={40} value={f.school} onChange={(e) => setF({ ...f, school: e.target.value })} placeholder="예: 햇살초등학교" /></Field>
+        <Field label="관리자에게 남길 말 (선택)"><Input maxLength={80} value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} placeholder="예: 12월 연수 참가자입니다" /></Field>
+        <Button className="w-full" loading={busy}>신청하기</Button>
+      </form>
+    </GateCard>
+  )
+}
+
+function PendingAccess({ status, profile }) {
+  if (status === 'rejected') {
+    return (
+      <GateCard emoji="🚫" title="사용이 승인되지 않았어요">
+        <p className="mt-3 text-center text-slate-600">관리자가 사용을 허가하지 않았거나 중지했어요.<br />필요하면 관리자에게 문의해 주세요.</p>
+      </GateCard>
+    )
+  }
+  return (
+    <GateCard emoji="⏳" title="승인을 기다리고 있어요">
+      <p className="mt-3 text-center text-slate-600">신청이 접수됐어요. 관리자가 승인하면<br /><b>이 화면이 자동으로 바뀌어요.</b></p>
+      {profile && (
+        <div className="mt-5 rounded-2xl bg-slate-50 p-4 text-sm text-slate-600">
+          <p><b>{profile.name}</b> · {profile.school}</p>
+          <p className="text-slate-400">{profile.email}</p>
+        </div>
+      )}
+    </GateCard>
+  )
 }
 
 // ───────────────────────── 로그인 ─────────────────────────
@@ -64,7 +166,14 @@ function TeacherAuth() {
               <Input type="password" required value={pw} onChange={(e) => setPw(e.target.value)} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} />
             </Field>
             {err && <p className="text-sm font-bold text-rose-500">{err}</p>}
+            {mode === 'signup' && !isDemoMode && <p className="text-xs text-slate-500">가입하면 인증 메일이 가요. 메일 인증 후 사용 신청을 보내면, 관리자가 승인한 뒤부터 학급을 만들 수 있어요.</p>}
             <Button className="w-full" loading={busy}>{mode === 'login' ? '로그인' : '가입하고 시작하기'}</Button>
+            {mode === 'login' && !isDemoMode && (
+              <button type="button" className="w-full text-center text-sm text-slate-400 underline"
+                onClick={() => (email.trim() ? db.resetPassword(email.trim()).then(() => toast('비밀번호 재설정 메일을 보냈어요')).catch((e2) => toast(authErrorMessage(e2), 'error')) : setErr('이메일을 먼저 입력해 주세요.'))}>
+                비밀번호를 잊었어요
+              </button>
+            )}
           </form>
           {!isDemoMode && (
             <>
@@ -82,7 +191,7 @@ function TeacherAuth() {
 }
 
 // ───────────────────────── 셸 ─────────────────────────
-function TeacherShell({ user }) {
+function TeacherShell({ user, admin }) {
   const [classes, setClasses] = useState(null)
   const [selected, setSelected] = useLocal('ssuk:teacherClass', null)
   const [creating, setCreating] = useState(false)
@@ -100,9 +209,21 @@ function TeacherShell({ user }) {
   if (!classes) return <Spinner />
   const current = classes.find((c) => c.id === selected) || classes[0]
 
+  if (admin && !isDemoMode && !current && !creating && tab === 'admin') {
+    return (
+      <div className="min-h-full bg-slate-50">
+        <div className="mx-auto max-w-6xl px-4 pt-6 flex justify-between items-center">
+          <Button variant="secondary" size="sm" onClick={() => setTab('today')}>← 학급 만들기</Button>
+          <Button variant="ghost" size="sm" onClick={() => db.signOut()}><LogOut size={18} /></Button>
+        </div>
+        <AdminTab me={user} />
+      </div>
+    )
+  }
   if (!current || creating) {
     return (
       <CreateClass
+        onAdmin={admin && !isDemoMode ? () => { setCreating(false); setTab('admin') } : null}
         first={!classes.length}
         onCancel={classes.length ? () => setCreating(false) : null}
         onCreate={async (data) => {
@@ -119,6 +240,7 @@ function TeacherShell({ user }) {
     { id: 'students', label: '학생 명단', icon: Users },
     { id: 'records', label: '기록·통계', icon: BarChart3 },
     { id: 'settings', label: '설정', icon: Settings },
+    ...(admin && !isDemoMode ? [{ id: 'admin', label: '선생님 관리', icon: ShieldCheck }] : []),
   ]
 
   return (
@@ -158,7 +280,7 @@ function TeacherShell({ user }) {
           ))}
         </nav>
       </header>
-      <ClassWorkspace key={current.id} classId={current.id} tab={tab} setTab={setTab} onClassDeleted={reload} />
+      {tab === 'admin' ? <AdminTab me={user} /> : <ClassWorkspace key={current.id} classId={current.id} tab={tab} setTab={setTab} onClassDeleted={reload} />}
     </div>
   )
 }
@@ -181,7 +303,7 @@ function ClassWorkspace({ classId, tab, setTab }) {
 }
 
 // ───────────────────────── 학급 만들기 ─────────────────────────
-function CreateClass({ first, onCreate, onCancel }) {
+function CreateClass({ first, onCreate, onCancel, onAdmin }) {
   const toast = useToast()
   const [name, setName] = useState('')
   const [code, setCode] = useState('')
@@ -215,6 +337,7 @@ function CreateClass({ first, onCreate, onCancel }) {
           </div>
           <p className="text-center text-xs text-slate-400">예시 미션 6개가 함께 만들어져요. 언제든 고칠 수 있어요.</p>
         </form>
+        {onAdmin && <Button variant="soft" className="mt-4 w-full" onClick={onAdmin}><ShieldCheck size={18} /> 선생님 사용 신청 관리</Button>}
       </Card>
     </div>
   )
@@ -828,6 +951,74 @@ function StatsTable({ classId, cls, students, missions }) {
         </div>
       )}
     </Card>
+  )
+}
+
+// ───────────────────────── 선생님 관리 (관리자) ─────────────────────────
+const T_STATUS = {
+  pending: { t: '승인 대기', c: 'bg-amber-100 text-amber-700', icon: Hourglass },
+  approved: { t: '사용 중', c: 'bg-emerald-100 text-emerald-700', icon: Check },
+  rejected: { t: '거절·중지', c: 'bg-rose-100 text-rose-700', icon: Ban },
+}
+function AdminTab({ me }) {
+  const toast = useToast()
+  const [rows, err] = useSub((cb, e) => subTeacherRequests(cb, e), [])
+  const [filter, setFilter] = useState('pending')
+  const [confirm, setConfirm] = useState(null)
+  if (err) return <main className="mx-auto max-w-6xl px-4 py-6"><Empty emoji="🔒" title="목록을 볼 권한이 없어요" desc="Firestore 보안 규칙이 최신인지, admins 문서가 맞는지 확인해 주세요" /></main>
+  if (!rows) return <Spinner />
+  const counts = { pending: 0, approved: 0, rejected: 0 }
+  rows.forEach((r) => counts[r.status] != null && counts[r.status]++)
+  const shown = rows.filter((r) => filter === 'all' || r.status === filter)
+  const act = async (r, status) => {
+    await setTeacherStatus(r.id, status, me.email)
+    toast(status === 'approved' ? `${r.name} 선생님을 승인했어요` : `${r.name} 선생님의 사용을 막았어요`)
+    setConfirm(null)
+  }
+  return (
+    <main className="mx-auto max-w-6xl px-4 py-6">
+      <div className="flex flex-wrap items-end justify-between gap-3 mb-4">
+        <div>
+          <h1 className="font-display text-3xl">선생님 관리</h1>
+          <p className="text-slate-500 text-sm">승인한 선생님만 학급을 만들고 관리할 수 있어요. 사용을 중지하면 그 선생님의 학급 관리도 막혀요(학생·TV 화면은 그대로).</p>
+        </div>
+        <div className="flex gap-1 rounded-2xl bg-slate-200/60 p-1">
+          {[['pending', '승인 대기'], ['approved', '사용 중'], ['rejected', '거절·중지'], ['all', '전체']].map(([v, t]) => (
+            <button key={v} onClick={() => setFilter(v)} className={cx('h-10 px-3 rounded-xl font-bold text-sm', filter === v ? 'bg-white shadow' : 'text-slate-500')}>
+              {t}{v !== 'all' && counts[v] > 0 && <span className={cx('ml-1 rounded-full px-1.5 text-xs', v === 'pending' ? 'bg-rose-500 text-white' : 'bg-slate-300/70')}>{counts[v]}</span>}
+            </button>
+          ))}
+        </div>
+      </div>
+      <Card className="overflow-hidden">
+        {shown.length === 0 ? <Empty emoji="📭" title={filter === 'pending' ? '새 신청이 없어요' : '해당하는 선생님이 없어요'} /> : (
+          <ul className="divide-y divide-slate-100">
+            {shown.map((r) => {
+              const st = T_STATUS[r.status] || T_STATUS.pending
+              return (
+                <li key={r.id} className="flex flex-col md:flex-row md:items-center gap-3 p-4">
+                  <div className="flex-1 min-w-0">
+                    <p className="font-display text-xl">{r.name} <span className="text-base text-slate-500 font-sans">· {r.school}</span></p>
+                    <p className="text-sm text-slate-500 truncate">{r.email} <Badge className="bg-slate-100 text-slate-500 ml-1">{r.provider === 'google.com' ? 'Google' : '이메일'}</Badge></p>
+                    {r.note && <p className="mt-1 inline-block rounded-xl bg-slate-50 px-3 py-1 text-sm text-slate-600">💬 {r.note}</p>}
+                    <p className="text-xs text-slate-400 mt-1">신청 {new Date(r.createdAt).toLocaleString('ko-KR')}{r.decidedAt ? ` · 처리 ${new Date(r.decidedAt).toLocaleDateString('ko-KR')}` : ''}</p>
+                  </div>
+                  <Badge className={cx(st.c, 'self-start md:self-center text-sm')}><st.icon size={14} /> {st.t}</Badge>
+                  <div className="flex gap-2">
+                    {r.status !== 'approved' && <Button size="sm" className="h-10 px-4" onClick={() => act(r, 'approved')}><Check size={16} /> 승인</Button>}
+                    {r.status === 'pending' && <Button variant="secondary" size="sm" className="h-10" onClick={() => act(r, 'rejected')}>거절</Button>}
+                    {r.status === 'approved' && r.id !== me.uid && <Button variant="secondary" size="sm" className="h-10" onClick={() => setConfirm(r)}><Ban size={16} /> 사용 중지</Button>}
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </Card>
+      <p className="mt-4 text-xs text-slate-400">계정 자체를 지우려면 Firebase 콘솔 → Authentication → 사용자에서 삭제하세요.</p>
+      <Confirm open={!!confirm} title="사용을 중지할까요?" desc={`${confirm?.name} 선생님은 더 이상 학급을 만들거나 관리할 수 없어요. 다시 승인하면 되돌릴 수 있어요.`} okText="사용 중지"
+        onClose={() => setConfirm(null)} onOk={() => act(confirm, 'rejected')} />
+    </main>
   )
 }
 

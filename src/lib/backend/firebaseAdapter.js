@@ -3,6 +3,7 @@ import { initializeApp } from 'firebase/app'
 import {
   getAuth, onAuthStateChanged, signInAnonymously, signInWithEmailAndPassword,
   createUserWithEmailAndPassword, signOut, GoogleAuthProvider, signInWithPopup, connectAuthEmulator,
+  sendEmailVerification, sendPasswordResetEmail,
 } from 'firebase/auth'
 import {
   getFirestore, doc, collection, getDoc, getDocs, setDoc, updateDoc, deleteDoc, addDoc,
@@ -21,6 +22,10 @@ export function createFirebaseAdapter(config) {
   const authEmu = import.meta.env.VITE_AUTH_EMULATOR
   if (authEmu) connectAuthEmulator(auth, `http://${authEmu}`, { disableWarnings: true })
 
+  const userInfo = (u) => ({
+    uid: u.uid, email: u.email, anonymous: u.isAnonymous, name: u.displayName,
+    emailVerified: u.emailVerified, provider: u.providerData[0]?.providerId || (u.isAnonymous ? 'anonymous' : 'password'),
+  })
   const ref = (path) => doc(db, path)
   const col = (path) => collection(db, path)
   const toObj = (snap) => (snap.exists() ? { id: snap.id, ...snap.data() } : null)
@@ -30,10 +35,24 @@ export function createFirebaseAdapter(config) {
   return {
     mode: 'firebase',
     // ── auth
-    onAuth: (cb) => onAuthStateChanged(auth, (u) => cb(u ? { uid: u.uid, email: u.email, anonymous: u.isAnonymous, name: u.displayName } : null)),
+    onAuth: (cb) => onAuthStateChanged(auth, (u) => cb(u ? userInfo(u) : null)),
     signInAnon: async () => (auth.currentUser ? auth.currentUser.uid : (await signInAnonymously(auth)).user.uid),
     signInEmail: async (email, pw) => (await signInWithEmailAndPassword(auth, email, pw)).user.uid,
-    signUpEmail: async (email, pw) => (await createUserWithEmailAndPassword(auth, email, pw)).user.uid,
+    signUpEmail: async (email, pw) => {
+      const { user } = await createUserWithEmailAndPassword(auth, email, pw)
+      try { await sendEmailVerification(user) } catch (e) { console.warn('verify mail', e) }
+      return user.uid
+    },
+    /** 인증 메일 다시 보내기 */
+    sendVerification: () => sendEmailVerification(auth.currentUser),
+    resetPassword: (email) => sendPasswordResetEmail(auth, email),
+    /** 메일 인증 후 최신 상태 반영 (토큰 새로 받기) */
+    reloadUser: async () => {
+      if (!auth.currentUser) return null
+      await auth.currentUser.reload()
+      await auth.currentUser.getIdToken(true)
+      return userInfo(auth.currentUser)
+    },
     signInGoogle: async () => (await signInWithPopup(auth, new GoogleAuthProvider())).user.uid,
     signOut: () => signOut(auth),
     currentUid: () => auth.currentUser?.uid || null,

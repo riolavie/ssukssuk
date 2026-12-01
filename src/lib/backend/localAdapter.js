@@ -99,7 +99,7 @@ export function createLocalAdapter() {
     signInEmail: async (email, pw) => {
       const a = accounts()[email.toLowerCase()]
       if (!a || a.pw !== pw) { const e = new Error('auth/invalid-credential'); e.code = 'auth/invalid-credential'; throw e }
-      setUser({ uid: a.uid, email, anonymous: false })
+      setUser({ uid: a.uid, email, anonymous: false, emailVerified: true, provider: 'password' })
       return a.uid
     },
     signUpEmail: async (email, pw) => {
@@ -109,9 +109,12 @@ export function createLocalAdapter() {
       if (pw.length < 6) { const e = new Error('auth/weak-password'); e.code = 'auth/weak-password'; throw e }
       all[k] = { uid: 't_' + genId(), pw }
       localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(all))
-      setUser({ uid: all[k].uid, email, anonymous: false })
+      setUser({ uid: all[k].uid, email, anonymous: false, emailVerified: true, provider: 'password' })
       return all[k].uid
     },
+    sendVerification: async () => {},
+    resetPassword: async () => {},
+    reloadUser: async () => getUser(),
     signInGoogle: async () => {
       const e = new Error('체험 모드에서는 구글 로그인을 쓸 수 없어요. 이메일로 가입해 주세요.')
       e.code = 'local/no-google'

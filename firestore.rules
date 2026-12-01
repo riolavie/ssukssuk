@@ -7,38 +7,65 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{db}/documents {
     function signedIn() { return request.auth != null; }
+    // 관리자: Firebase 콘솔에서 admins/{내 UID} 문서를 직접 만들어 지정
+    function isAdmin() {
+      return signedIn() && exists(/databases/$(db)/documents/admins/$(request.auth.uid));
+    }
+    // 승인된 교사: 관리자가 teachers/{uid}.status 를 'approved' 로 바꾼 계정
+    function isApprovedTeacher() {
+      return isAdmin() || (signedIn()
+        && exists(/databases/$(db)/documents/teachers/$(request.auth.uid))
+        && get(/databases/$(db)/documents/teachers/$(request.auth.uid)).data.status == 'approved');
+    }
     function isOwner(classId) {
-      return signedIn() && get(/databases/$(db)/documents/classes/$(classId)).data.ownerUid == request.auth.uid;
+      return signedIn() && get(/databases/$(db)/documents/classes/$(classId)).data.ownerUid == request.auth.uid
+        && isApprovedTeacher();
     }
     function onlyChanges(keys) {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
     }
 
+    match /admins/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow write: if false; // 콘솔에서만
+    }
+
+    // 교사 사용 신청 — 본인은 '대기' 상태로만 만들 수 있고, 승인/거절은 관리자만
+    match /teachers/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.auth.token.email_verified == true
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.status == 'pending';
+      allow update, delete: if isAdmin();
+    }
+
     match /classes/{classId} {
       allow read: if signedIn();
-      allow create: if signedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow create: if isApprovedTeacher() && request.resource.data.ownerUid == request.auth.uid;
       allow delete: if isOwner(classId);
       // 학생 인증/승인 시 학급 공동 경험치 증가만 허용
-      allow update: if isOwner(classId)
-        || (signedIn() && onlyChanges(['totalExp'])
+      // 학생 조건을 먼저 검사 → 교사 확인용 문서 읽기를 건너뜀 (빠르고, 규칙 읽기 비용 절약)
+      allow update: if (signedIn() && onlyChanges(['totalExp'])
             && request.resource.data.totalExp > resource.data.totalExp
-            && request.resource.data.totalExp <= resource.data.totalExp + 200);
+            && request.resource.data.totalExp <= resource.data.totalExp + 200)
+        || isOwner(classId);
 
       // 날짜별 참여자 · 80% 콤보 (classes/{id}/days/{YYYY-MM-DD})
       match /days/{date} {
         allow read: if signedIn();
         allow create: if signedIn();
-        allow update: if isOwner(classId)
-          || (signedIn() && onlyChanges(['date', 'participants', 'comboTriggered', 'comboAt'])
-              && request.resource.data.participants.size() >= resource.data.participants.size());
+        allow update: if (signedIn() && onlyChanges(['date', 'participants', 'comboTriggered', 'comboAt'])
+              && request.resource.data.participants.size() >= resource.data.participants.size())
+          || isOwner(classId);
         allow delete: if isOwner(classId);
       }
 
       match /students/{studentId} {
         allow read: if signedIn();
         allow create, delete: if isOwner(classId);
-        allow update: if isOwner(classId)
-          || (signedIn() && onlyChanges(['currentTheme', 'currentExp', 'totalEarned', 'collection', 'celebrate']));
+        allow update: if (signedIn() && onlyChanges(['currentTheme', 'currentExp', 'totalEarned', 'collection', 'celebrate']))
+          || isOwner(classId);
       }
 
       match /missions/{missionId} {
@@ -51,9 +78,9 @@ service cloud.firestore {
         allow create: if signedIn()
           && request.resource.data.status in ['PENDING', 'APPROVED']
           && request.resource.data.comment.size() <= 15;
-        allow update: if isOwner(classId)
-          || (signedIn() && resource.data.status == 'PENDING'
-              && onlyChanges(['status', 'approvedBy', 'reviewedAt']));
+        allow update: if (signedIn() && resource.data.status == 'PENDING'
+              && onlyChanges(['status', 'approvedBy', 'reviewedAt']))
+          || isOwner(classId);
         allow delete: if isOwner(classId);
       }
     }
